@@ -1,0 +1,65 @@
+name: Build APK from zip
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '*.zip'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rozpakuj paczke
+        run: |
+          ZIP=$(ls *.zip | sort -V | tail -1)
+          echo "Paczka: $ZIP"
+          mkdir work
+          unzip -q "$ZIP" -d work
+          ls work
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Wgraj aktualna strone do apki
+        run: cp work/index.html work/manifest.json work/icon.svg work/icon-192.png work/icon-512.png work/android/app/src/main/assets/web/
+
+      - name: Android SDK
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Zbuduj APK
+        working-directory: work/android
+        run: gradle assembleDebug --no-daemon
+
+      - name: Numer wersji
+        id: v
+        run: echo "ver=$(grep -oP 'APP_VERSION = "\K[^"]+' work/android/app/src/main/java/com/skin/widgets/MainActivity.kt)" >> "$GITHUB_OUTPUT"
+
+      - name: Nazwa pliku z wersja
+        run: cp work/android/app/build/outputs/apk/debug/app-debug.apk "drift-${{ steps.v.outputs.ver }}.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: drift-${{ steps.v.outputs.ver }}
+          path: drift-${{ steps.v.outputs.ver }}.apk
+
+      - name: Opublikuj w Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.v.outputs.ver }}
+          name: Drift ${{ steps.v.outputs.ver }}
+          files: drift-${{ steps.v.outputs.ver }}.apk
